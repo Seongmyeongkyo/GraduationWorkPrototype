@@ -15,6 +15,7 @@ class UFWChatWidget;
 class UFWNetworkSubsystem;
 class AFWCharacter;
 class AFWSkillIndicator;
+class UFWMiniMapWidget;
 
 enum class EFWChatChannel : uint8;
 
@@ -77,6 +78,12 @@ public:
 	/** MiniMap 클릭 등 외부에서 특정 월드 지점으로 이동 요청 **/
 	UFUNCTION(BlueprintCallable, Category = "Movement")
 	void MoveToWorldLocation(const FVector& WorldLocation);
+
+	/** 내 캐릭터 → 목적지 경로 (도착하면 빈 배열). 미니맵 Slate/HUD 방식이 공통으로 사용 **/
+	const TArray<FVector>& GetMovePathPoints() const { return CurrentMovePathPoints; }
+
+	/** HUD 방식이 미니맵 위젯의 위치·설정을 읽을 때 사용 **/
+	UFWMiniMapWidget* GetMiniMapWidget() const { return MiniMapWidgetInstance; }
 
 	/** 포커스를 잃어 눌려 있던 키가 강제로 풀릴 때 호출됨. 조준 중이던 스킬은 발동하지 않고 취소 **/
 	virtual void FlushPressedKeys() override;
@@ -366,6 +373,12 @@ private:
 
 	// 리센터 홀드 중 체크
 	bool bRecenterHeld = false;
+
+	/** 현재 위치 → CachedDestination NavMesh 경로 계산 (PlayerTick 에서 DrawMovePath 전에 호출) **/
+	void UpdateMovePath();
+
+	/** UpdateMovePath 결과. [0] = 캐릭터 현재 위치, 마지막 = 목적지 **/
+	TArray<FVector> CurrentMovePathPoints;
 
 	void DrawMovePath();
 

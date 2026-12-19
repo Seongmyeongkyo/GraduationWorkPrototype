@@ -418,6 +418,7 @@ void AFWPlayerController::PlayerTick(float DeltaTime)
 	FlushPendingMoveSend();
 	MoveTowardDestination();
 	DrawMoveMarker();
+	UpdateMovePath();	// 경로 계산 (월드 디버그 선, 미니맵 공용)
 	DrawMovePath();
 	UpdateEdgePanCamera(DeltaTime);	// 카메라 갱신
 	UpdateSkillAim();	// 스킬 범위 표시 갱신
@@ -629,9 +630,10 @@ void AFWPlayerController::UpdateEdgePanCamera(float DeltaTime)
 	CameraRig->SetPanDirection(WorldDirection);
 }
 
-void AFWPlayerController::DrawMovePath()
+void AFWPlayerController::UpdateMovePath()
 {
-	if (!bShowMovePath || !bHasMoveDestination) {
+	CurrentMovePathPoints.Reset();
+	if (!bHasMoveDestination) {
 		return;
 	}
 
@@ -646,24 +648,37 @@ void AFWPlayerController::DrawMovePath()
 		return;
 	}
 
-	const FVector ZOffset(0.f, 0.f, PathZOffset);
 	const FVector Start = MyPawn->GetActorLocation();
-	const FVector End = CachedDestination;
 
 	// NavMesh 경로 쿼리 (장애물 우회 경로)
-	UNavigationPath* NavPath = NavSys->FindPathToLocationSynchronously(this, Start, End, MyPawn);
+	UNavigationPath* NavPath = NavSys->FindPathToLocationSynchronously(this, Start, CachedDestination, MyPawn);
 
 	if (NavPath && NavPath->IsValid() && NavPath->PathPoints.Num() >= 2) {
-		// 세그먼트별로 라인 그리기
-		for (int32 i = 0; i < NavPath->PathPoints.Num() - 1; ++i) {
-			const FVector From = NavPath->PathPoints[i] + ZOffset;
-			const FVector To = NavPath->PathPoints[i + 1] + ZOffset;
-			DrawDebugLine(World, From, To, PathColor, false, -1.f, 0, PathThickness);
-		}
+		CurrentMovePathPoints = NavPath->PathPoints;
+		CurrentMovePathPoints[0] = Start;	// 선이 항상 현재 위치에서 시작 -> 이동할수록 줄어듦
 	}
 	else {
 		// NavMesh 경로 실패 시 직선 폴백
-		DrawDebugLine(World, Start + ZOffset, End + ZOffset, PathColor, false, -1.f, 0, PathThickness);
+		CurrentMovePathPoints = { Start, CachedDestination };
+	}
+}
+
+void AFWPlayerController::DrawMovePath()
+{
+	if (!bShowMovePath || CurrentMovePathPoints.Num() < 2) {
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	if (!World) {
+		return;
+	}
+
+	// 세그먼트별로 라인 그리기 (경로는 UpdateMovePath 에서 계산)
+	const FVector ZOffset(0.f, 0.f, PathZOffset);
+	for (int32 i = 0; i + 1 < CurrentMovePathPoints.Num(); ++i) {
+		DrawDebugLine(World, CurrentMovePathPoints[i] + ZOffset, CurrentMovePathPoints[i + 1] + ZOffset,
+			PathColor, false, -1.f, 0, PathThickness);
 	}
 }
 

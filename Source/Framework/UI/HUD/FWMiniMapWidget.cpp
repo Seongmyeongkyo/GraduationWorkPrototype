@@ -5,6 +5,9 @@
 #include "Components/Image.h"
 #include "Game/FWPlayerController.h"
 #include "Materials/MaterialInterface.h"
+#include "UI/HUD/FWMiniMapOverlay.h"
+#include "UI/HUD/FWMiniMapDataCollector.h"
+#include "Blueprint/SlateBlueprintLibrary.h"
 
 bool UFWMiniMapWidget::Initialize()
 {
@@ -77,6 +80,92 @@ FReply UFWMiniMapWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, co
 
     return FReply::Handled();
 
+}
+
+UTexture* UFWMiniMapWidget::GetMiniMapTexture() const
+{
+	if (MiniMapTexture) {
+		return MiniMapTexture;
+	}
+
+	UTexture* ParameterTexture = nullptr;
+	if (MiniMapMaterial && !MiniMapTextureParameterName.IsNone()) {
+		MiniMapMaterial->GetTextureParameterValue(FMaterialParameterInfo(MiniMapTextureParameterName), ParameterTexture);
+	}
+	return ParameterTexture;
+}
+
+FFWMiniMapView UFWMiniMapWidget::MakeView() const
+{
+	FFWMiniMapView View;
+	View.Center = MiniMapCenter;
+	View.WorldSize = MiniMapWorldSize;
+	View.DefaultIcon = DefaultIcon;
+	View.LocalTint = LocalIconTint;
+	View.OtherTint = OtherIconTint;
+	View.IconSize = IconSize;
+	View.LineColor = PathLineColor;
+	View.LineThickness = PathLineThickness;
+	return View;
+}
+
+void UFWMiniMapWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	const EFWMiniMapRenderMode Mode = FFWMiniMapDataCollector::GetRenderMode();
+	if (!bRenderModeApplied || Mode != AppliedRenderMode) {
+		ApplyRenderMode(Mode);
+	}
+
+	// HUD 모드는 AFWHUD::DrawHUD 가 직접 수집하고 그림
+	if (Mode != EFWMiniMapRenderMode::Slate || !IconOverlay) {
+		return;
+	}
+
+	if (const AFWPlayerController* PC = Cast<AFWPlayerController>(GetOwningPlayer())) {
+		const FFWMiniMapView View = MakeView();
+		FFWMiniMapDataCollector::Collect(PC, View, SlateFrame);
+		IconOverlay->SetData(SlateFrame, View);
+	}
+}
+
+void UFWMiniMapWidget::ApplyRenderMode(EFWMiniMapRenderMode Mode)
+{
+	const bool bHUD = (Mode == EFWMiniMapRenderMode::HUD);
+
+	// HUD 는 UMG 아래에 그려지므로 이미지를 투명하게. Visible 은 유지 -> 우클릭 이동 그대로
+	if (MiniMapImage) {
+		MiniMapImage->SetRenderOpacity(bHUD ? 0.f : 1.f);
+	}
+	if (IconOverlay) {
+		IconOverlay->SetVisibility(bHUD ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+
+	AppliedRenderMode = Mode;
+	bRenderModeApplied = true;
+}
+
+bool UFWMiniMapWidget::GetMiniMapViewportRect(FVector2D& OutPixelPos, FVector2D& OutPixelSize) const
+{
+	if (!MiniMapImage) {
+		return false;
+	}
+
+	const FGeometry& Geometry = MiniMapImage->GetCachedGeometry();
+	const FVector2D LocalSize = Geometry.GetLocalSize();
+	if (LocalSize.X <= 0.f || LocalSize.Y <= 0.f) {
+		return false;
+	}
+
+	UObject* WorldContext = const_cast<UFWMiniMapWidget*>(this);
+	FVector2D PixelTopLeft, PixelBottomRight, Unused;
+	USlateBlueprintLibrary::LocalToViewport(WorldContext, Geometry, FVector2D::ZeroVector, PixelTopLeft, Unused);
+	USlateBlueprintLibrary::LocalToViewport(WorldContext, Geometry, LocalSize, PixelBottomRight, Unused);
+
+	OutPixelPos = PixelTopLeft;
+	OutPixelSize = PixelBottomRight - PixelTopLeft;
+	return true;
 }
 
 
