@@ -14,7 +14,11 @@ class FRAMEWORK_API AFWCharacter : public ACharacter
 	GENERATED_BODY()
 
 public:
-	AFWCharacter();
+	AFWCharacter(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
+
+	/** 캐릭터별 이동 속도(cm/s)를 적용한다. 기본값은 CharacterMovement의 MaxWalkSpeed에서 설정한다. */
+	UFUNCTION(BlueprintCallable, Category = "FW|Movement")
+	void SetMoveSpeed(float SpeedCmPerSecond);
 
 	/** HP/MP 등 스탯 저장소, 서버 권한 + 클라이언트 자동 복제. **/
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "FW|Stats")

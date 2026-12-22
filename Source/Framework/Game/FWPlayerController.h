@@ -353,7 +353,7 @@ private:
 	FFWSkillUseState SkillUseStates[4];
 
 	/** 현재 목표를 향해 캐릭터를 이동시킴 (PlayerTick 에서 호출) */
-	void MoveTowardDestination();
+	void MoveTowardDestination(float DeltaTime);
 
 	/** 이동 목표 지점에 마커를 그림 (PlayerTick 에서 호출) */
 	void DrawMoveMarker();

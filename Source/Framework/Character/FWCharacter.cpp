@@ -3,7 +3,7 @@
 #include "Character/FWCharacter.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "Camera/CameraComponent.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "FWCharacterMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -14,7 +14,8 @@
 #include "NavigationPath.h"
 #include "EngineUtils.h"
 
-AFWCharacter::AFWCharacter()
+AFWCharacter::AFWCharacter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UFWCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
 	// 원격 아바타(다른 플레이어)의 이동 추종에 사용. 카메라 줌 등은 여전히 카메라 리그에서 관리.
 	PrimaryActorTick.bCanEverTick = true;
@@ -38,7 +39,7 @@ AFWCharacter::AFWCharacter()
 		Move->RotationRate = FRotator(0.f, 640.f, 0.f);         // 회전 속도
 		Move->bConstrainToPlane = true;                         // 평면 이동
 		Move->bSnapToPlaneAtStart = true;
-		Move->MaxWalkSpeed = 600.f;
+		Move->MaxWalkSpeed = 600.f;                            // 공통 기본 이동 속도(cm/s), 캐릭터별로 재설정 가능
 		Move->BrakingDecelerationWalking = 2048.f;
 		Move->bUseSeparateBrakingFriction = true;
 		Move->BrakingFriction = 4.f;
@@ -77,6 +78,14 @@ AFWCharacter::AFWCharacter()
 		{
 			MeshComp->SetAnimInstanceClass(AnimBP.Class);
 		}
+	}
+}
+
+void AFWCharacter::SetMoveSpeed(float SpeedCmPerSecond)
+{
+	if (FMath::IsFinite(SpeedCmPerSecond))
+	{
+		GetCharacterMovement()->MaxWalkSpeed = FMath::Max(0.f, SpeedCmPerSecond);
 	}
 }
 
@@ -128,7 +137,7 @@ void AFWCharacter::ApplySoftSeparation(float DeltaSeconds)
 
 	if (!Push.IsNearlyZero())
 	{
-		constexpr float SidestepSpeed = 600.f; // cm/s, same as walking
+		const float SidestepSpeed = GetCharacterMovement()->GetMaxSpeed();
 		AddActorWorldOffset(Push.GetClampedToMaxSize(SidestepSpeed * DeltaSeconds), /*bSweep=*/true);
 	}
 }
@@ -169,25 +178,23 @@ void AFWCharacter::MoveTowardRemoteDestination(float DeltaSeconds)
 		return;
 	}
 
-	const bool bFollowingPath = RemotePathPoints.IsValidIndex(RemotePathIndex);
-	const bool bLastPoint = !bFollowingPath || RemotePathIndex == RemotePathPoints.Num() - 1;
-	const FVector Target = bFollowingPath ? RemotePathPoints[RemotePathIndex] : RemoteDestination;
-	const FVector ToTarget = Target - GetActorLocation();
-
-	// Intermediate corners use a wider radius so the avatar doesn't brake at every turn.
 	constexpr float AcceptanceRadius = 10.f;
 	constexpr float CornerRadius = 50.f;
 	// Never smaller than one frame's step: at 600cm/s and a low frame rate the avatar moves more than the
 	// radius per frame, so it could hop over the circle every frame and jitter around the point forever.
 	const float StepThisFrame = GetCharacterMovement()->GetMaxSpeed() * DeltaSeconds;
-	const float ReachDistance = FMath::Max(bLastPoint ? AcceptanceRadius : CornerRadius, StepThisFrame);
-	if (FVector(ToTarget.X, ToTarget.Y, 0.f).SizeSquared() <= FMath::Square(ReachDistance))
+	// 중간 경유점에서는 같은 틱에 다음 방향을 입력해 한 프레임의 제동을 피한다.
+	const FVector Location = GetActorLocation();
+	while (RemotePathIndex + 1 < RemotePathPoints.Num()
+		&& FVector::DistSquared2D(Location, RemotePathPoints[RemotePathIndex]) <= FMath::Square(FMath::Max(CornerRadius, StepThisFrame)))
 	{
-		if (!bLastPoint)
-		{
-			++RemotePathIndex;
-			return;
-		}
+		++RemotePathIndex;
+	}
+
+	const FVector Target = RemotePathPoints.IsValidIndex(RemotePathIndex) ? RemotePathPoints[RemotePathIndex] : RemoteDestination;
+	const FVector ToTarget = Target - Location;
+	if (ToTarget.SizeSquared2D() <= FMath::Square(FMath::Max(AcceptanceRadius, StepThisFrame)))
+	{
 		// 도착 -> 정확히 목적지에 세우고 남은 속도를 없앰 (브레이크 관성으로 지나쳐 미끄러지지 않게)
 		SetActorLocation(FVector(Target.X, Target.Y, GetActorLocation().Z), /*bSweep=*/true);
 		GetCharacterMovement()->StopMovementImmediately();

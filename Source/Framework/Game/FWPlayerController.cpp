@@ -16,6 +16,8 @@
 #include "Blueprint/AIBlueprintHelperLibrary.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
+#include "Navigation/PathFollowingComponent.h"
+#include "GameFramework/PawnMovementComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "UI/HUD/FWMiniMapWidget.h"
 #include "UI/HUD/FWStatusBarWidget.h"
@@ -33,6 +35,10 @@
 
 AFWPlayerController::AFWPlayerController()
 {
+	// 캡슐 반경만큼 일찍 멈추지 않도록 수평 도착 판정은 캐릭터 중심을 기준으로 한다.
+	UPathFollowingComponent* PathFollowing = CreateDefaultSubobject<UPathFollowingComponent>(TEXT("PathFollowingComponent"));
+	PathFollowing->SetPreciseReachThreshold(0.f, 1.05f);
+
 	// 마우스 커서 온오프
 	bShowMouseCursor = true;
 	DefaultMouseCursor = EMouseCursor::Default;
@@ -416,7 +422,7 @@ void AFWPlayerController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 
 	FlushPendingMoveSend();
-	MoveTowardDestination();
+	MoveTowardDestination(DeltaTime);
 	DrawMoveMarker();
 	DrawMovePath();
 	UpdateEdgePanCamera(DeltaTime);	// 카메라 갱신
@@ -504,7 +510,7 @@ void AFWPlayerController::FlushPendingMoveSend()
 	bMoveSendPending = false;
 }
 
-void AFWPlayerController::MoveTowardDestination()
+void AFWPlayerController::MoveTowardDestination(float DeltaTime)
 {
 	if (!bHasMoveDestination)
 	{
@@ -517,18 +523,25 @@ void AFWPlayerController::MoveTowardDestination()
 		return;
 	}
 
-	// 평면 거리만 판단 (현재는)
-	const FVector ToTarget = CachedDestination - ControlledPawn->GetActorLocation();
-
-	if (FVector(ToTarget.X, ToTarget.Y, 0.f).SizeSquared() <= FMath::Square(DestinationAcceptanceRadius))
+	const FVector Location = ControlledPawn->GetActorLocation();
+	const FVector ToTarget = CachedDestination - Location;
+	UPawnMovementComponent* Movement = ControlledPawn->GetMovementComponent();
+	const float Step = Movement && Movement->IsMovingOnGround() ? Movement->GetMaxSpeed() * DeltaTime : 0.f;
+	if (ToTarget.SizeSquared2D() <= FMath::Square(FMath::Max(DestinationAcceptanceRadius, Step)))
 	{
-		bHasMoveDestination = false; // 도착 → 정지
+		bHasMoveDestination = false;
+		StopMovement();
+		if (Movement && Movement->IsMovingOnGround())
+		{
+			// 프레임 당 이동 거리보다 가까운 목표는 충돌을 검사하며 남은 거리만 이동하도록 변경
+			if (ToTarget.SizeSquared2D() <= FMath::Square(Step))
+			{
+				ControlledPawn->SetActorLocation(FVector(CachedDestination.X, CachedDestination.Y, Location.Z), true);
+			}
+			Movement->StopMovementImmediately();
+		}
 		return;
 	}
-
-	// NavMesh 경로탐색이 필요해지면(장애물 우회 등) 이 직접 이동을
-	// UAIBlueprintHelperLibrary::SimpleMoveToLocation(this, CachedDestination) 으로 교체
-
 
 	// NavMesh 위에 있으면 경로 이동, 아니면 직선 이동 폴백 (안전장치)
 	UNavigationSystemV1* NavSys = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
